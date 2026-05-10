@@ -30,6 +30,10 @@ export type DigestArticleInput = {
   published_at?: string;
 };
 
+const defaultDigestCandidateLimit = 12;
+const defaultDifyPayloadLimit = 11000;
+const defaultDifySummaryLimit = 300;
+
 export async function loadDigestContext(topicId = "product-design", limit = 30) {
   const topic = await db.query.topics.findFirst({
     where: (table, { eq }) => eq(table.id, topicId),
@@ -100,6 +104,9 @@ function buildWorkflowPayload(
   topic: Awaited<ReturnType<typeof loadDigestContext>>["topic"],
   articles: DigestArticleInput[],
 ) {
+  const candidateLimit = readPositiveIntEnv("DIGEST_CANDIDATE_LIMIT", defaultDigestCandidateLimit);
+  const summaryLimit = readPositiveIntEnv("DIFY_SUMMARY_LIMIT", defaultDifySummaryLimit);
+
   return {
     topic: topic.name,
     user_preference: {
@@ -108,14 +115,16 @@ function buildWorkflowPayload(
       tone: "低压，不鸡血",
     },
     max_items: topic.maxItems,
-    items: articles.slice(0, 8).map((article) => ({
+    items: articles.slice(0, candidateLimit).map((article) => ({
       ...article,
-      summary: truncate(article.summary, 80),
+      summary: truncate(article.summary, summaryLimit),
     })),
   };
 }
 
 function buildPayloadString(payload: ReturnType<typeof buildWorkflowPayload>): string {
+  const payloadLimit = readPositiveIntEnv("DIFY_PAYLOAD_LIMIT", defaultDifyPayloadLimit);
+
   for (let itemCount = payload.items.length; itemCount >= 3; itemCount -= 1) {
     const payloadText = JSON.stringify(
       {
@@ -126,7 +135,7 @@ function buildPayloadString(payload: ReturnType<typeof buildWorkflowPayload>): s
       2,
     );
 
-    if (payloadText.length <= 1900) {
+    if (payloadText.length <= payloadLimit) {
       return payloadText;
     }
   }
@@ -178,4 +187,9 @@ function truncate(value: string, maxLength: number): string {
   }
 
   return `${value.slice(0, maxLength - 3)}...`;
+}
+
+function readPositiveIntEnv(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
 }
