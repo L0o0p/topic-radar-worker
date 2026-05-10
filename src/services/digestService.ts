@@ -2,7 +2,8 @@ import { desc, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
 import { articles, digests, sources, topics } from "../db/schema.js";
-import { runDifyWorkflow } from "./difyClient.js";
+import { colors } from "../utils/colors.js";
+import { type DifyWorkflowResult, runDifyWorkflow } from "./difyClient.js";
 
 const digestItemSchema = z.object({
   title: z.string(),
@@ -28,6 +29,18 @@ export type DigestArticleInput = {
   source: string;
   summary: string;
   published_at?: string;
+};
+
+export type GenerateDigestDebugInfo = {
+  dbArticles: DigestArticleInput[];
+  workflowPayload: ReturnType<typeof buildWorkflowPayload>;
+  payloadText: string;
+  difyResult: DifyWorkflowResult;
+  digest: Digest;
+};
+
+export type GenerateDigestOptions = {
+  onDebug?: (debugInfo: GenerateDigestDebugInfo) => void | Promise<void>;
 };
 
 const defaultDigestCandidateLimit = 12;
@@ -75,7 +88,7 @@ export async function loadDigestContext(topicId = "product-design", limit = 30) 
   };
 }
 
-export async function generateDigest(topicId = "product-design"): Promise<Digest> {
+export async function generateDigest(topicId = "product-design", options: GenerateDigestOptions = {}): Promise<Digest> {
   const { topic, articles } = await loadDigestContext(topicId);
 
   if (articles.length === 0) {
@@ -83,12 +96,21 @@ export async function generateDigest(topicId = "product-design"): Promise<Digest
   }
 
   const workflowPayload = buildWorkflowPayload(topic, articles);
+  const payloadText = buildPayloadString(workflowPayload);
 
-  const outputs = await runDifyWorkflow({
-    payload: buildPayloadString(workflowPayload),
+  const difyResult = await runDifyWorkflow({
+    payload: payloadText,
   });
 
-  const digest = parseDigestFromOutputs(outputs);
+  const digest = parseDigestFromOutputs(difyResult.outputs);
+
+  await options.onDebug?.({
+    dbArticles: articles,
+    workflowPayload,
+    payloadText,
+    difyResult,
+    digest,
+  });
 
   await db.insert(digests).values({
     topicId: topic.id,
@@ -163,21 +185,21 @@ export function parseDigestFromOutputs(outputs: Record<string, unknown>): Digest
 
 export function printDigest(digest: Digest): void {
   console.log("");
-  console.log(digest.title);
+  console.log(colors.green(colors.bold(digest.title)));
   console.log("");
 
   digest.items.forEach((item, index) => {
-    console.log(`${index + 1}. ${item.title}`);
-    console.log(`来源：${item.source}`);
-    console.log(`摘要：${item.summary}`);
-    console.log(`为什么值得看：${item.why_it_matters}`);
-    console.log(`建议动作：${item.action}`);
-    console.log(`压力指数：${item.pressure_score}/5`);
-    console.log(`链接：${item.url}`);
+    console.log(colors.cyan(`${index + 1}. ${item.title}`));
+    console.log(`${colors.dim("来源")}：${item.source}`);
+    console.log(`${colors.dim("摘要")}：${item.summary}`);
+    console.log(`${colors.dim("为什么值得看")}：${item.why_it_matters}`);
+    console.log(`${colors.dim("建议动作")}：${item.action}`);
+    console.log(`${colors.dim("压力指数")}：${item.pressure_score}/5`);
+    console.log(`${colors.dim("链接")}：${item.url}`);
     console.log("");
   });
 
-  console.log("今日备注：");
+  console.log(colors.yellow("今日备注："));
   console.log(digest.today_note);
 }
 

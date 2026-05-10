@@ -10,7 +10,13 @@ const workflowResponseSchema = z.object({
 
 export type DifyWorkflowInputs = Record<string, unknown>;
 
-export async function runDifyWorkflow(inputs: DifyWorkflowInputs): Promise<Record<string, unknown>> {
+export type DifyWorkflowResult = {
+  outputs: Record<string, unknown>;
+  rawResponseText: string;
+  parsedResponse: unknown;
+};
+
+export async function runDifyWorkflow(inputs: DifyWorkflowInputs): Promise<DifyWorkflowResult> {
   const apiKey = process.env.DIFY_API_KEY;
   const endpoint = resolveDifyWorkflowEndpoint();
 
@@ -43,7 +49,8 @@ export async function runDifyWorkflow(inputs: DifyWorkflowInputs): Promise<Recor
     throw new Error(`Dify workflow request failed: ${response.status} ${response.statusText}\n${responseText}`);
   }
 
-  const parsed = workflowResponseSchema.parse(parseDifyResponse(responseText));
+  const parsedResponse = parseDifyResponse(responseText);
+  const parsed = workflowResponseSchema.parse(parsedResponse);
 
   if (parsed.data.status !== "succeeded") {
     throw new Error(`Dify workflow failed: ${parsed.data.error ?? parsed.data.status}`);
@@ -53,7 +60,11 @@ export async function runDifyWorkflow(inputs: DifyWorkflowInputs): Promise<Recor
     throw new Error(`Dify workflow succeeded but returned no outputs.\n${responseText}`);
   }
 
-  return parsed.data.outputs;
+  return {
+    outputs: parsed.data.outputs,
+    rawResponseText: responseText,
+    parsedResponse,
+  };
 }
 
 function parseDifyResponse(responseText: string): unknown {
