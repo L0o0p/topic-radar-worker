@@ -15,7 +15,7 @@ export async function sendDigestToFeishu(digest: Digest): Promise<boolean> {
     return false;
   }
 
-  const body = buildFeishuTextMessage(formatDigestForFeishu(digest));
+  const body = buildFeishuMessage(digest);
   const response = await fetch(webhookUrl, {
     method: "POST",
     headers: {
@@ -40,29 +40,86 @@ export async function sendDigestToFeishu(digest: Digest): Promise<boolean> {
   return true;
 }
 
-function buildFeishuTextMessage(text: string) {
+function buildFeishuMessage(digest: Digest) {
+  const messageType = process.env.FEISHU_MESSAGE_TYPE ?? "text";
+  const message =
+    messageType === "card"
+      ? buildFeishuCardMessage(digest)
+      : {
+          msg_type: "text",
+          content: { text: formatDigestForFeishu(digest) },
+        };
+
+  return withFeishuSignature(message);
+}
+
+function withFeishuSignature<T extends Record<string, unknown>>(message: T): T & { timestamp?: string; sign?: string } {
   const secret = process.env.FEISHU_WEBHOOK_SECRET;
 
   if (!secret) {
-    return {
-      msg_type: "text",
-      content: { text },
-    };
+    return message;
   }
 
   const timestamp = Math.floor(Date.now() / 1000).toString();
 
   return {
+    ...message,
     timestamp,
     sign: createFeishuSign(timestamp, secret),
-    msg_type: "text",
-    content: { text },
   };
 }
 
 function createFeishuSign(timestamp: string, secret: string): string {
   const stringToSign = `${timestamp}\n${secret}`;
   return createHmac("sha256", stringToSign).update("").digest("base64");
+}
+
+function buildFeishuCardMessage(digest: Digest) {
+  return {
+    msg_type: "interactive",
+    card: {
+      config: {
+        wide_screen_mode: true,
+      },
+      header: {
+        template: "green",
+        title: {
+          tag: "plain_text",
+          content: digest.title,
+        },
+      },
+      elements: [
+        ...digest.items.flatMap((item, index) => [
+          {
+            tag: "div",
+            text: {
+              tag: "lark_md",
+              content: [
+                `**${index + 1}. ${escapeLarkMd(item.title)}**`,
+                `**来源**：${escapeLarkMd(item.source)}`,
+                `**摘要**：${escapeLarkMd(item.summary)}`,
+                `**为什么值得看**：${escapeLarkMd(item.why_it_matters)}`,
+                `**建议动作**：${escapeLarkMd(item.action)}    **压力指数**：${item.pressure_score}/5`,
+                `[打开原文](${item.url})`,
+              ].join("\n"),
+            },
+          },
+          {
+            tag: "hr",
+          },
+        ]),
+        {
+          tag: "note",
+          elements: [
+            {
+              tag: "plain_text",
+              content: `今日备注：${digest.today_note}`,
+            },
+          ],
+        },
+      ],
+    },
+  };
 }
 
 export function formatDigestForFeishu(digest: Digest): string {
@@ -84,4 +141,8 @@ ${items}
 
 今日备注：
 ${digest.today_note}`;
+}
+
+function escapeLarkMd(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/\*/g, "\\*").replace(/_/g, "\\_").replace(/`/g, "\\`");
 }
